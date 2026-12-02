@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>放物運動 物理シミュレーション</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  body { font-family: 'Noto Sans JP', sans-serif; }
+  canvas { display: block; }
+</style>
+</head>
+<body class="bg-gray-900 text-white min-h-screen flex flex-col items-center py-6 px-4">
+<h1 class="text-3xl font-bold mb-4 text-green-300">放物運動 物理シミュレーション</h1>
+
+<div class="flex gap-6 flex-wrap justify-center w-full max-w-6xl">
+  <!-- キャンバス -->
+  <div class="flex flex-col gap-2">
+    <canvas id="projectileCanvas" width="640" height="400" aria-label="放物運動シミュレーション" class="rounded-xl border border-gray-700"></canvas>
+
+    <!-- 結果表示 -->
+    <div class="grid grid-cols-3 gap-3">
+      <div class="bg-gray-800 rounded-lg p-3 text-center">
+        <div class="text-xs text-gray-400">射程</div>
+        <div id="rangeDisplay" class="text-xl font-bold text-green-400 font-mono">-</div>
+        <div class="text-xs text-gray-500">m</div>
+      </div>
+      <div class="bg-gray-800 rounded-lg p-3 text-center">
+        <div class="text-xs text-gray-400">最大高さ</div>
+        <div id="heightDisplay" class="text-xl font-bold text-blue-400 font-mono">-</div>
+        <div class="text-xs text-gray-500">m</div>
+      </div>
+      <div class="bg-gray-800 rounded-lg p-3 text-center">
+        <div class="text-xs text-gray-400">飛行時間</div>
+        <div id="timeDisplay" class="text-xl font-bold text-yellow-400 font-mono">-</div>
+        <div class="text-xs text-gray-500">s</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- コントロール -->
+  <div class="bg-gray-800 rounded-xl p-5 flex flex-col gap-4 w-64">
+    <div>
+      <label class="text-xs text-gray-400 block mb-1">打ち出し角度: <span id="angleVal" class="text-green-300 font-bold">45</span>°</label>
+      <input type="range" id="angleSlider" min="0" max="90" value="45" class="w-full" aria-label="打ち出し角度スライダー">
+      <div class="text-xs text-yellow-400 mt-1">
+        <span id="angleHint">★ 最適角度（射程最大）</span>
+      </div>
+    </div>
+
+    <div>
+      <label class="text-xs text-gray-400 block mb-1">初速度: <span id="v0Val" class="text-green-300 font-bold">30</span> m/s</label>
+      <input type="range" id="v0Slider" min="5" max="100" value="30" class="w-full" aria-label="初速度スライダー">
+    </div>
+
+    <div>
+      <label class="text-xs text-gray-400 block mb-1">重力加速度: <span id="gravVal" class="text-green-300 font-bold">9.8</span> m/s²</label>
+      <select id="gravSelect" class="w-full bg-gray-700 text-white rounded px-2 py-1 text-sm" aria-label="重力加速度選択">
+        <option value="9.8">地球 (9.8)</option>
+        <option value="1.62">月 (1.62)</option>
+        <option value="3.72">火星 (3.72)</option>
+        <option value="24.8">木星 (24.8)</option>
+        <option value="0.6">冥王星 (0.6)</option>
+      </select>
+    </div>
+
+    <div>
+      <label class="text-xs text-gray-400 block mb-1">発射高度: <span id="heightInitVal" class="text-green-300 font-bold">0</span> m</label>
+      <input type="range" id="heightInitSlider" min="0" max="50" value="0" class="w-full" aria-label="発射高度スライダー">
+    </div>
+
+    <button id="launchBtn" class="bg-green-700 hover:bg-green-600 text-white font-bold py-2 rounded transition" aria-label="発射">🚀 発射</button>
+    <button id="clearBtn" class="bg-gray-600 hover:bg-gray-500 text-white font-bold py-2 rounded transition text-sm" aria-label="軌跡をクリア">軌跡クリア</button>
+
+    <div class="flex items-center gap-2">
+      <input type="checkbox" id="showOptimal" checked class="w-4 h-4" aria-label="最適角度を表示">
+      <label for="showOptimal" class="text-sm">45°軌跡を表示</label>
+    </div>
+    <div class="flex items-center gap-2">
+      <input type="checkbox" id="showGrid" checked class="w-4 h-4" aria-label="グリッドを表示">
+      <label for="showGrid" class="text-sm">グリッド表示</label>
+    </div>
+    <div class="flex items-center gap-2">
+      <input type="checkbox" id="animMode" checked class="w-4 h-4" aria-label="アニメーションモード">
+      <label for="animMode" class="text-sm">アニメーション</label>
+    </div>
+
+    <div class="border-t border-gray-600 pt-2 text-xs text-gray-400 space-y-1">
+      <div>Vx = <span id="vxDisplay" class="font-mono text-blue-300">-</span> m/s</div>
+      <div>Vy = <span id="vyDisplay" class="font-mono text-blue-300">-</span> m/s</div>
+      <div class="text-xs text-gray-500">（空気抵抗なし）</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('projectileCanvas');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+let trajectories = []; // 過去の軌跡
+let currentAnim = null; // 現在のアニメーション状態
+let animFrame = null;
+
+const COLORS = ['#4ade80','#60a5fa','#f59e0b','#f87171','#a78bfa','#34d399','#fb923c'];
+let colorIdx = 0;
+
+function getG() { return parseFloat(document.getElementById('gravSelect').value); }
+function getAngle() { return parseFloat(document.getElementById('angleSlider').value); }
+function getV0() { return parseFloat(document.getElementById('v0Slider').value); }
+function getH0() { return parseFloat(document.getElementById('heightInitSlider').value); }
+
+function calcTrajectory(angleDeg, v0, g, h0) {
+  const angle = angleDeg * Math.PI / 180;
+  const vx = v0 * Math.cos(angle);
+  const vy0 = v0 * Math.sin(angle);
+
+  // 飛行時間: h0 + vy0*t - 0.5*g*t^2 = 0
+  // 0.5g*t^2 - vy0*t - h0 = 0
+  const disc = vy0*vy0 + 2*g*h0;
+  const flightTime = (vy0 + Math.sqrt(disc)) / g;
+  const range = vx * flightTime;
+  const maxH = h0 + (vy0*vy0) / (2*g);
+
+  const points = [];
+  const steps = 200;
+  for (let i = 0; i <= steps; i++) {
+    const t = (i / steps) * flightTime;
+    const x = vx * t;
+    const y = h0 + vy0 * t - 0.5 * g * t * t;
+    points.push({x, y, t});
+  }
+
+  return { points, range, maxH, flightTime, vx, vy0 };
+}
+
+function worldToCanvas(wx, wy, maxRange, maxH, h0) {
+  const PAD = 50;
+  const displayH = Math.max(maxH * 1.2, 10);
+  const displayR = Math.max(maxRange * 1.1, 10);
+
+  const scaleX = (W - PAD * 2) / displayR;
+  const scaleY = (H - PAD * 2) / displayH;
+  const scale = Math.min(scaleX, scaleY);
+
+  const originX = PAD;
+  const originY = H - PAD;
+
+  return {
+    cx: originX + wx * scale,
+    cy: originY - wy * scale,
+    scale,
+    originX,
+    originY
+  };
+}
+
+function getMaxDimensions() {
+  const g = getG(), angle = getAngle(), v0 = getV0(), h0 = getH0();
+  let maxR = 0, maxH = 0;
+  // 現在 + 45度
+  [angle, 45].forEach(a => {
+    const tr = calcTrajectory(a, v0, g, h0);
+    maxR = Math.max(maxR, tr.range);
+    maxH = Math.max(maxH, tr.maxH);
+  });
+  trajectories.forEach(tr => {
+    maxR = Math.max(maxR, tr.traj.range);
+    maxH = Math.max(maxH, tr.traj.maxH);
+  });
+  return {maxR: Math.max(maxR, 1), maxH: Math.max(maxH, 1)};
+}
+
+function drawScene(animT) {
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#111827';
+  ctx.fillRect(0, 0, W, H);
+
+  const {maxR, maxH} = getMaxDimensions();
+  const h0 = getH0();
+  const trans = worldToCanvas(0, 0, maxR, maxH, h0);
+
+  // グリッド
+  if (document.getElementById('showGrid').checked) {
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 1;
+    const gridStep = Math.pow(10, Math.floor(Math.log10(maxR / 5)));
+    for (let x = 0; x <= maxR; x += gridStep) {
+      const cx = trans.originX + x * trans.scale;
+      ctx.beginPath();
+      ctx.moveTo(cx, 50); ctx.lineTo(cx, H - 40);
+      ctx.stroke();
+      ctx.fillStyle = '#4b5563';
+      ctx.font = '10px monospace';
+      ctx.fillText(x.toFixed(0), cx - 8, H - 28);
+    }
+    const hStep = Math.pow(10, Math.floor(Math.log10(maxH / 4 || 1)));
+    for (let y = 0; y <= maxH * 1.2; y += hStep) {
+      const cy = trans.originY - y * trans.scale;
+      if (cy < 40) continue;
+      ctx.beginPath();
+      ctx.moveTo(45, cy); ctx.lineTo(W - 40, cy);
+      ctx.stroke();
+      ctx.fillStyle = '#4b5563';
+      ctx.font = '10px monospace';
+      ctx.fillText(y.toFixed(0), 2, cy + 4);
+    }
+  }
+
+  // 軸
+  ctx.strokeStyle = '#6b7280';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(trans.originX, 40);
+  ctx.lineTo(trans.originX, trans.originY);
+  ctx.lineTo(W - 20, trans.originY);
+  ctx.stroke();
+  ctx.fillStyle = '#9ca3af';
+  ctx.font = '12px sans-serif';
+  ctx.fillText('距離 (m)', W/2 - 20, H - 8);
+  ctx.save();
+  ctx.translate(14, H/2);
+  ctx.rotate(-Math.PI/2);
+  ctx.fillText('高さ (m)', 0, 0);
+  ctx.restore();
+
+  // 地面
+  ctx.fillStyle = '#064e3b';
+  ctx.fillRect(trans.originX, trans.originY, W - trans.originX - 20, 4);
+
+  // 過去の軌跡
+  trajectories.forEach(({traj, color, angleDeg}) => {
+    drawTrajectory(traj, color, trans, 1, angleDeg);
+  });
+
+  // 45度最適軌跡
+  const g = getG(), v0 = getV0();
+  if (document.getElementById('showOptimal').checked && getAngle() !== 45) {
+    const optTraj = calcTrajectory(45, v0, g, h0);
+    drawTrajectory(optTraj, 'rgba(255,235,0,0.4)', trans, 0.8, 45);
+  }
+
+  // 現在の軌跡
+  const currentTraj = calcTrajectory(getAngle(), v0, g, h0);
+  if (animT !== null && document.getElementById('animMode').checked) {
+    // アニメーション中：途中まで描画
+    const pct = Math.min(animT, 1);
+    const idx = Math.floor(pct * (currentTraj.points.length - 1));
+    const partial = { ...currentTraj, points: currentTraj.points.slice(0, idx + 1) };
+    drawTrajectory(partial, COLORS[colorIdx % COLORS.length], trans, 1, getAngle(), true);
+    // ボール
+    if (idx < currentTraj.points.length) {
+      const pt = currentTraj.points[idx];
+      const cx = trans.originX + pt.x * trans.scale;
+      const cy = trans.originY - pt.y * trans.scale;
+      ctx.fillStyle = '#fff';
+      ctx.shadowColor = COLORS[colorIdx % COLORS.length];
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 6, 0, Math.PI*2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+  } else {
+    drawTrajectory(currentTraj, COLORS[colorIdx % COLORS.length], trans, 1, getAngle());
+  }
+
+  // 発射台
+  const initCx = trans.originX;
+  const initCy = trans.originY - h0 * trans.scale;
+  ctx.fillStyle = '#10b981';
+  ctx.beginPath();
+  ctx.arc(initCx, initCy, 6, 0, Math.PI*2);
+  ctx.fill();
+
+  // 角度矢印
+  const arrLen = 50;
+  const angleRad = getAngle() * Math.PI / 180;
+  ctx.strokeStyle = '#10b981';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(initCx, initCy);
+  ctx.lineTo(initCx + Math.cos(angleRad) * arrLen, initCy - Math.sin(angleRad) * arrLen);
+  ctx.stroke();
+}
+
+function drawTrajectory(traj, color, trans, alpha, angleDeg, isCurrent) {
+  const pts = traj.points;
+  if (pts.length < 2) return;
+
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = isCurrent ? 2.5 : 1.5;
+  ctx.beginPath();
+  pts.forEach((pt, i) => {
+    const cx = trans.originX + pt.x * trans.scale;
+    const cy = trans.originY - pt.y * trans.scale;
+    if (i === 0) ctx.moveTo(cx, cy); else ctx.lineTo(cx, cy);
+  });
+  ctx.stroke();
+
+  // 最高点マーカー
+  const maxPt = pts.reduce((m, p) => p.y > m.y ? p : m, pts[0]);
+  const mcx = trans.originX + maxPt.x * trans.scale;
+  const mcy = trans.originY - maxPt.y * trans.scale;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(mcx, mcy, 3, 0, Math.PI*2);
+  ctx.fill();
+
+  // ラベル
+  if (alpha > 0.5) {
+    ctx.fillStyle = color;
+    ctx.font = '11px sans-serif';
+    ctx.globalAlpha = alpha;
+    ctx.fillText(angleDeg + '°', mcx + 4, mcy - 4);
+  }
+
+  ctx.globalAlpha = 1;
+}
+
+function updateStats() {
+  const traj = calcTrajectory(getAngle(), getV0(), getG(), getH0());
+  document.getElementById('rangeDisplay').textContent = traj.range.toFixed(1);
+  document.getElementById('heightDisplay').textContent = traj.maxH.toFixed(1);
+  document.getElementById('timeDisplay').textContent = traj.flightTime.toFixed(2);
+  document.getElementById('vxDisplay').textContent = traj.vx.toFixed(1);
+  document.getElementById('vyDisplay').textContent = traj.vy0.toFixed(1);
+
+  const angle = getAngle();
+  const hint = document.getElementById('angleHint');
+  if (Math.abs(angle - 45) < 1) {
+    hint.textContent = '★ 最適角度（射程最大）';
+    hint.className = 'text-xs text-yellow-400 mt-1';
+  } else if (angle < 45) {
+    hint.textContent = '↑ 角度を上げると射程が伸びます';
+    hint.className = 'text-xs text-gray-400 mt-1';
+  } else {
+    hint.textContent = '↓ 角度を下げると射程が伸びます';
+    hint.className = 'text-xs text-gray-400 mt-1';
+  }
+}
+
+function launch() {
+  if (animFrame) cancelAnimationFrame(animFrame);
+
+  const traj = calcTrajectory(getAngle(), getV0(), getG(), getH0());
+  const color = COLORS[colorIdx % COLORS.length];
+
+  if (!document.getElementById('animMode').checked) {
+    trajectories.push({traj, color, angleDeg: getAngle()});
+    if (trajectories.length > 8) trajectories.shift();
+    colorIdx++;
+    drawScene(null);
+    return;
+  }
+
+  let startTime = null;
+  const duration = Math.min(traj.flightTime * 400, 3000); // 最大3秒
+
+  function animStep(ts) {
+    if (!startTime) startTime = ts;
+    const elapsed = ts - startTime;
+    const t = elapsed / duration;
+    drawScene(t);
+    if (t < 1) {
+      animFrame = requestAnimationFrame(animStep);
+    } else {
+      trajectories.push({traj, color, angleDeg: getAngle()});
+      if (trajectories.length > 8) trajectories.shift();
+      colorIdx++;
+      drawScene(null);
+      animFrame = null;
+    }
+  }
+  animFrame = requestAnimationFrame(animStep);
+}
+
+// スライダー
+document.getElementById('angleSlider').addEventListener('input', function() {
+  document.getElementById('angleVal').textContent = this.value;
+  updateStats();
+  drawScene(null);
+});
+document.getElementById('v0Slider').addEventListener('input', function() {
+  document.getElementById('v0Val').textContent = this.value;
+  updateStats();
+  drawScene(null);
+});
+document.getElementById('gravSelect').addEventListener('change', function() {
+  document.getElementById('gravVal').textContent = parseFloat(this.value).toFixed(2);
+  updateStats();
+  drawScene(null);
+});
+document.getElementById('heightInitSlider').addEventListener('input', function() {
+  document.getElementById('heightInitVal').textContent = this.value;
+  updateStats();
+  drawScene(null);
+});
+document.getElementById('showOptimal').addEventListener('change', () => drawScene(null));
+document.getElementById('showGrid').addEventListener('change', () => drawScene(null));
+
+document.getElementById('launchBtn').addEventListener('click', launch);
+document.getElementById('clearBtn').addEventListener('click', () => {
+  trajectories = [];
+  colorIdx = 0;
+  if (animFrame) { cancelAnimationFrame(animFrame); animFrame = null; }
+  drawScene(null);
+});
+
+// 初期化
+updateStats();
+drawScene(null);
+</script>
+</body>
+</html>
